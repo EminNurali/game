@@ -39,9 +39,11 @@ clock = pygame.time.Clock()
 font = pygame.font.SysFont(None, 28)
 big_font = pygame.font.SysFont(None, 60)
 
+
 # ================== ЗВУКИ ==================
 def safe_sound(path):
     return pygame.mixer.Sound(path) if os.path.exists(path) else None
+
 
 shoot_sound = safe_sound("shoot.wav")
 hit_sound = safe_sound("hit.wav")
@@ -49,6 +51,7 @@ hit_sound = safe_sound("hit.wav")
 if os.path.exists("music.mp3"):
     pygame.mixer.music.load("music.mp3")
     pygame.mixer.music.play(-1)
+
 
 # ================== ВСПОМОГАТЕЛЬНЫЕ ==================
 def spawn_enemy_position():
@@ -60,6 +63,7 @@ def spawn_enemy_position():
     if side == "left":
         return -60, random.randint(0, HEIGHT)
     return WIDTH + 60, random.randint(0, HEIGHT)
+
 
 def draw_minimap(player, enemies):
     map_w, map_h = 150, 100
@@ -75,6 +79,7 @@ def draw_minimap(player, enemies):
         ex = map_x + (e.x / WIDTH) * map_w
         ey = map_y + (e.y / HEIGHT) * map_h
         pygame.draw.circle(screen, (255, 0, 0), (int(ex), int(ey)), 3)
+
 
 # ================== ЧАСТИЦЫ ==================
 class Particle:
@@ -93,6 +98,7 @@ class Particle:
     def draw(self):
         pygame.draw.circle(screen, (255, 200, 50),
                            (int(self.x), int(self.y)), 2)
+
 
 # ================== КЛАССЫ ==================
 class Player:
@@ -205,7 +211,16 @@ class Enemy:
                          (self.x - 25, self.y - self.size - 10,
                           50 * ratio, 6))
 
+
 # ================== МЕНЮ АПГРЕЙДОВ ==================
+EVENTS = [
+    "DOUBLE_DAMAGE",
+    "FAST_ENEMIES",
+    "SLOW_MOTION",
+    "HEAL_PLAYER"
+]
+
+
 def upgrade_menu():
     while True:
         screen.fill((20, 20, 20))
@@ -221,6 +236,8 @@ def upgrade_menu():
         for event in pygame.event.get():
             if event.type == pygame.KEYDOWN:
                 return event.key
+
+
 def show_instructions():
     while True:
         screen.fill((15, 15, 20))
@@ -268,6 +285,7 @@ def show_instructions():
                     pygame.quit()
                     sys.exit()
 
+
 # ================== ИГРА ==================
 def main():
     global HIGH_SCORE
@@ -287,6 +305,11 @@ def main():
     enemies_to_spawn = 5
     game_over = False
     paused = False
+
+    event_active = None
+    event_timer = 0
+    event_text = ""
+
     time_scale = 1.0
     time_slow_timer = 0
 
@@ -328,15 +351,27 @@ def main():
                 if shoot_sound: shoot_sound.play()
 
         if not paused and not game_over:
-            if time_slow_timer > 0:
-                time_slow_timer -= 1
-            else:
-                time_scale = 1.0
+            # ===== UPDATE PARTICLES =====
+            for p in particles[:]:
+                p.update()
+                if p.life <= 0:
+                    particles.remove(p)
+            # RESET TIME SCALE EACH FRAME
+            time_scale = 1.0
 
-            if time_slow_timer > 0:
-                time_slow_timer -= 1
+            if event_active == "SLOW_MOTION":
+                time_scale = 0.4
+
+            if event_active == "SLOW_MOTION":
+                time_scale = 0.4
+
+            if event_timer > 0:
+                event_timer -= 1
             else:
-                time_scale = 1.0
+                if event_active == "DOUBLE_DAMAGE":
+                    bullet_damage //= 2
+                event_active = None
+
 
             keys = pygame.key.get_pressed()
             player.move(keys)
@@ -363,6 +398,24 @@ def main():
                         player.max_hp += 20
                         player.hp += 20
                     enemies_to_spawn = 5 + wave * 2
+                    # START RANDOM EVENT (during wave)
+                    if random.random() < 0.6:
+                        event_active = random.choice(EVENTS)
+                        event_timer = FPS * 8
+
+                        if event_active == "DOUBLE_DAMAGE":
+                            event_text = "EVENT: DOUBLE DAMAGE!"
+                            bullet_damage *= 2
+
+                        elif event_active == "FAST_ENEMIES":
+                            event_text = "EVENT: ENEMIES ENRAGED!"
+
+                        elif event_active == "SLOW_MOTION":
+                            event_text = "EVENT: SLOW MOTION!"
+
+                        elif event_active == "HEAL_PLAYER":
+                            event_text = "EVENT: HEAL!"
+                            player.hp = min(player.max_hp, player.hp + 30)
 
             for bullet in bullets[:]:
                 bullet.x += bullet.dx * time_scale
@@ -370,16 +423,21 @@ def main():
                 if bullet.offscreen():
                     bullets.remove(bullet)
 
+            # ===== ENEMY UPDATE + DAMAGE + BULLET HIT =====
             for enemy in enemies[:]:
-                enemy.x += math.cos(math.atan2(
+                angle = math.atan2(
                     player.y + PLAYER_SIZE // 2 - enemy.y,
                     player.x + PLAYER_SIZE // 2 - enemy.x
-                )) * enemy.speed * time_scale
-                enemy.y += math.sin(math.atan2(
-                    player.y + PLAYER_SIZE // 2 - enemy.y,
-                    player.x + PLAYER_SIZE // 2 - enemy.x
-                )) * enemy.speed * time_scale
+                )
 
+                speed = enemy.speed
+                if event_active == "FAST_ENEMIES":
+                    speed *= 1.7
+
+                enemy.x += math.cos(angle) * speed * time_scale
+                enemy.y += math.sin(angle) * speed * time_scale
+
+                # DAMAGE PLAYER
                 if math.hypot(enemy.x - player.x, enemy.y - player.y) < enemy.size:
                     now = pygame.time.get_ticks()
                     if now - enemy.last_hit >= enemy.hit_delay:
@@ -388,6 +446,7 @@ def main():
                         if player.hp <= 0:
                             game_over = True
 
+                # BULLET HIT
                 for bullet in bullets[:]:
                     if math.hypot(enemy.x - bullet.x, enemy.y - bullet.y) < enemy.size:
                         enemy.hp -= bullet.damage
@@ -395,44 +454,47 @@ def main():
                         if enemy.hp <= 0:
                             enemies.remove(enemy)
                             score += 10
-                            screen_shake = 8
-                            if hit_sound: hit_sound.play()
+                            if hit_sound:
+                                hit_sound.play()
                             for _ in range(8):
                                 particles.append(Particle(enemy.x, enemy.y))
                         break
+            # ===== RENDER =====
+            player.draw()
+            for bullet in bullets:
+                bullet.draw()
+            for enemy in enemies:
+                enemy.draw()
+            for p in particles:
+                p.draw()
 
-            for p in particles[:]:
-                p.update()
-                if p.life <= 0:
-                    particles.remove(p)
+            draw_minimap(player, enemies)
 
-        # ===== РЕНДЕР =====
-        player.draw()
-        for bullet in bullets: bullet.draw()
-        for enemy in enemies: enemy.draw()
-        for p in particles: p.draw()
+            screen.blit(font.render(f"HP: {player.hp}", True, (255, 255, 255)), (10, 10))
+            screen.blit(font.render(f"Wave: {wave}", True, (255, 255, 255)), (10, 40))
+            screen.blit(font.render(f"Bullet DMG: {bullet_damage}", True, (255, 255, 0)), (10, 70))
+            screen.blit(font.render(f"Score: {score}", True, (255, 255, 255)), (10, 100))
 
-        draw_minimap(player, enemies)
+            if paused:
+                screen.blit(big_font.render("PAUSED", True, (255, 255, 255)),
+                            (WIDTH // 2 - 120, HEIGHT // 2 - 40))
 
-        screen.blit(font.render(f"HP: {player.hp}", True, (255,255,255)), (10, 10))
-        screen.blit(font.render(f"Wave: {wave}", True, (255,255,255)), (10, 40))
-        screen.blit(font.render(f"Bullet DMG: {bullet_damage}", True, (255,255,0)), (10, 70))
-        screen.blit(font.render(f"Score: {score}", True, (255,255,255)), (10, 100))
+            if game_over:
+                HIGH_SCORE = max(HIGH_SCORE, score)
+                with open(HIGHSCORE_FILE, "w") as f:
+                    f.write(str(HIGH_SCORE))
+                screen.blit(big_font.render("GAME OVER", True, (255, 50, 50)),
+                            (WIDTH // 2 - 150, HEIGHT // 2 - 40))
 
-        if paused:
-            screen.blit(big_font.render("PAUSED", True, (255,255,255)),
-                        (WIDTH // 2 - 120, HEIGHT // 2 - 40))
+            if event_timer > 0:
+                txt = big_font.render(event_text, True, (255, 200, 50))
+                screen.blit(
+                    txt,
+                    (WIDTH // 2 - txt.get_width() // 2, 100)
+                )
 
-        if game_over:
-            HIGH_SCORE = max(HIGH_SCORE, score)
-            with open(HIGHSCORE_FILE, "w") as f:
-                f.write(str(HIGH_SCORE))
-            screen.blit(big_font.render("GAME OVER", True, (255, 50, 50)),
-                        (WIDTH // 2 - 150, HEIGHT // 2 - 40))
-        screen.blit(
-            font.render("R - Restart | ESC - Exit", True, (200, 200, 200)), (80, 10))
+            pygame.display.flip()
 
-        pygame.display.flip()
 
 if __name__ == "__main__":
     while True:
